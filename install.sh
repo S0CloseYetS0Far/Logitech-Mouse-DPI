@@ -31,7 +31,9 @@ as_root() {
 RELOAD_UDEV="udevadm control --reload-rules && udevadm trigger --subsystem-match=hidraw && udevadm settle"
 
 if [ "${1:-}" = "--uninstall" ]; then
-    rm -f "$BIN_DIR/$APP" "$APPS_DIR/$APP.desktop" "$ICON_DIR/$APP.svg"
+    rm -f "$BIN_DIR/$APP" "$APPS_DIR/$APP.desktop" "$ICON_DIR/$APP.svg" \
+        "$HOME/.config/autostart/$APP-restore.desktop"
+    rm -rf "$HOME/.config/$APP"
     echo "Removing the udev rule (needs your password)…"
     as_root sh -c "rm -f $RULE $OLD_RULES && $RELOAD_UDEV"
     echo "Logitech Mouse DPI removed."

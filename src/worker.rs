@@ -159,7 +159,7 @@ impl Worker {
                 }
                 if cur == dpi {
                     self.status = format!("{} — set to {cur} DPI", mouse.name);
-                    self.error = None;
+                    self.error = crate::saved::save(&mouse.name, cur).err();
                 } else {
                     self.error = Some(format!(
                         "Mouse stayed at {cur} DPI; its onboard profile may be in control"

@@ -1,5 +1,6 @@
 mod access;
 mod hidpp;
+mod saved;
 mod worker;
 
 use eframe::egui::{self, Color32, RichText, Stroke};
@@ -221,6 +222,7 @@ fn cli(args: &[String]) -> Result<(), String> {
         let dpi: u16 = args.get(3).and_then(|s| s.parse().ok()).ok_or("usage: --set <n> <dpi>")?;
         let m = mice.get(n.wrapping_sub(1)).ok_or(format!("no mouse {n}"))?;
         m.set_dpi(dpi).map_err(|e| e.to_string())?;
+        saved::save(&m.name, m.read_current().map_err(|e| e.to_string())?.0)?;
     }
     for (i, m) in mice.iter().enumerate() {
         let idx = if m.index == 0xff { String::new() } else { format!(" slot {}", m.index) };
@@ -239,8 +241,30 @@ fn cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `--restore` (run at login): re-apply each mouse's saved DPI. Waits up to
+/// 30 s for mice to appear, since login can race device setup.
+fn restore() {
+    for _ in 0..15 {
+        if let Ok(mut api) = hidapi::HidApi::new() {
+            let nodes = hidpp::candidate_nodes(&mut api);
+            let (mice, _) = hidpp::discover(&api, &nodes);
+            let all_done = mice
+                .iter()
+                .all(|m| saved::load(&m.name).is_none_or(|dpi| m.set_dpi(dpi).is_ok()));
+            if !mice.is_empty() && all_done {
+                return;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+}
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--restore") {
+        restore();
+        return Ok(());
+    }
     if matches!(args.get(1).map(String::as_str), Some("--list" | "--set")) {
         if let Err(e) = cli(&args) {
             eprintln!("error: {e}");
