@@ -241,21 +241,51 @@ fn cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `--restore` (run at login): re-apply each mouse's saved DPI. Waits up to
-/// 30 s for mice to appear, since login can race device setup.
+/// Re-applies each mouse's saved DPI. False if a mouse isn't ready yet.
+fn restore_once() -> bool {
+    let Ok(mut api) = hidapi::HidApi::new() else { return false };
+    let nodes = hidpp::candidate_nodes(&mut api);
+    let (mice, errors) = hidpp::discover(&api, &nodes);
+    let all_set = mice
+        .iter()
+        .all(|m| saved::load(&m.name).is_none_or(|dpi| m.set_dpi(dpi).is_ok()));
+    !mice.is_empty() && errors.is_empty() && all_set
+}
+
+/// Changes whenever a HID device is plugged in or removed: the link targets
+/// contain a counter that is new on every connection.
+fn hid_connections() -> Vec<std::path::PathBuf> {
+    let mut links: Vec<_> = std::fs::read_dir("/sys/class/hidraw")
+        .into_iter()
+        .flatten()
+        .filter_map(|e| std::fs::read_link(e.ok()?.path()).ok())
+        .collect();
+    links.sort();
+    links
+}
+
+/// `--restore` (started at login and on save): re-applies the saved DPI at
+/// start, after sleep and when a device connects. Otherwise it leaves the DPI
+/// alone, so the mouse's own DPI buttons keep working.
 fn restore() {
-    for _ in 0..15 {
-        if let Ok(mut api) = hidapi::HidApi::new() {
-            let nodes = hidpp::candidate_nodes(&mut api);
-            let (mice, _) = hidpp::discover(&api, &nodes);
-            let all_done = mice
-                .iter()
-                .all(|m| saved::load(&m.name).is_none_or(|dpi| m.set_dpi(dpi).is_ok()));
-            if !mice.is_empty() && all_done {
-                return;
-            }
+    let Some(_lock) = saved::lock_restore() else { return }; // already running
+    let mut seen = Vec::new();
+    let mut tries = 0;
+    loop {
+        let (awake, wall) = (std::time::Instant::now(), std::time::SystemTime::now());
+        let now = hid_connections();
+        if now != seen {
+            seen = now;
+            tries = 15; // 30 s for the mouse to become ready
+        }
+        if tries > 0 {
+            tries = if restore_once() { 0 } else { tries - 1 };
         }
         std::thread::sleep(std::time::Duration::from_secs(2));
+        // Instant stops during sleep, the wall clock doesn't.
+        if wall.elapsed().is_ok_and(|w| w > awake.elapsed() + std::time::Duration::from_secs(5)) {
+            tries = 15;
+        }
     }
 }
 

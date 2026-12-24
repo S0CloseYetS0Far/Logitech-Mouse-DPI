@@ -31,6 +31,7 @@ as_root() {
 RELOAD_UDEV="udevadm control --reload-rules && udevadm trigger --subsystem-match=hidraw && udevadm settle"
 
 if [ "${1:-}" = "--uninstall" ]; then
+    pkill -f "^$BIN_DIR/$APP --restore" || true
     rm -f "$BIN_DIR/$APP" "$APPS_DIR/$APP.desktop" "$ICON_DIR/$APP.svg" \
         "$HOME/.config/autostart/$APP-restore.desktop"
     rm -rf "$HOME/.config/$APP"
@@ -73,6 +74,11 @@ fi
 
 mkdir -p "$BIN_DIR" "$APPS_DIR" "$ICON_DIR"
 install -m 755 "$bin" "$BIN_DIR/$APP"
+# On update, swap the running restore process for the new version.
+pkill -f "^$BIN_DIR/$APP --restore" || true
+if [ -f "$HOME/.config/autostart/$APP-restore.desktop" ]; then
+    setsid "$BIN_DIR/$APP" --restore </dev/null >/dev/null 2>&1 &
+fi
 install -m 644 "$src/packaging/$APP.svg" "$ICON_DIR/$APP.svg"
 cat > "$APPS_DIR/$APP.desktop" <<EOF
 [Desktop Entry]

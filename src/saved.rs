@@ -1,7 +1,10 @@
 //! Remembers the last applied DPI per mouse (mice forget it on power loss)
-//! and registers a login autostart entry that re-applies it.
+//! and keeps a background `--restore` process that re-applies it.
 
+use std::fs::File;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
 fn config_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
@@ -30,5 +33,23 @@ pub fn save(name: &str, dpi: u16) -> Result<(), String> {
         .and_then(|_| std::fs::write(&path, dpi.to_string()))
         .and_then(|_| std::fs::create_dir_all(&autostart))
         .and_then(|_| std::fs::write(autostart.join("logitech-dpi-restore.desktop"), entry))
-        .map_err(|e| format!("Cannot save DPI: {e}"))
+        .map_err(|e| format!("Cannot save DPI: {e}"))?;
+    // Exits by itself if one is already running.
+    Command::new(exe)
+        .arg("--restore")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0) // survive closing the terminal
+        .spawn()
+        .map_err(|e| format!("DPI saved, but cannot start the restore process: {e}"))?;
+    Ok(())
+}
+
+/// Held by the running `--restore` process; None if there already is one.
+pub fn lock_restore() -> Option<File> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(config_dir);
+    let file = File::create(dir.join("logitech-dpi-restore.lock")).ok()?;
+    file.try_lock().ok()?;
+    Some(file)
 }
